@@ -16,6 +16,7 @@ shop-service = "shop.main:main"
 shop-local = "bench.local:main"
 shop-bench = "bench.main:main"
 shop-manifests = "shop.manifests:main"
+shop-report = "bench.report:main"
 
 [dependency-groups]
 dev = [

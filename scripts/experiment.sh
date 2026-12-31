@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Run one experiment inside the cluster and copy its result to results/.
 #   scripts/experiment.sh throughput --rate 1400
+#   RESULT=detection-quiet scripts/experiment.sh detection --rate 140
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 CLUSTER=${CLUSTER:-shop-resilience}
 export KUBECONFIG=$PWD/tmp/kubeconfig  # Leaves the user's own configuration alone.
-name=$1
+name=${RESULT:-$1}
 output=/results/$name.json
 kubectl() { command kubectl --context "kind-$CLUSTER" -n shop "$@"; }
 

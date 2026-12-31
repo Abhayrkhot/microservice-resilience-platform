@@ -103,7 +103,7 @@ def deployment(service: Service, image: str, *, features: str, fault_injection: 
         ],
         # No CPU limit: throttling would show up as latency that no fault caused.
         "resources": {
-            "requests": {"cpu": "50m", "memory": "80Mi"},
+            "requests": {"cpu": "25m", "memory": "80Mi"},
             "limits": {"memory": "256Mi"},
         },
         "readinessProbe": {
@@ -187,7 +187,7 @@ def bench_pod(image: str) -> Manifest:
                     "name": "bench",
                     "image": image,
                     "command": ["sleep", "infinity"],
-                    "resources": {"requests": {"cpu": "1", "memory": "256Mi"}},
+                    "resources": {"requests": {"cpu": "100m", "memory": "256Mi"}},
                     "securityContext": _container_security(),
                     "volumeMounts": [{"name": "results", "mountPath": "/results"}],
                 }

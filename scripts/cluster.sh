@@ -7,23 +7,24 @@ cd "$(dirname "$0")/.."
 
 CLUSTER=${CLUSTER:-shop-resilience}
 export KUBECONFIG=$PWD/tmp/kubeconfig  # Leaves the user's own configuration alone.
-IMAGE=${IMAGE:-shop-resilience:dev}
 kubectl() { command kubectl --context "kind-$CLUSTER" "$@"; }
 
 up() {
   mkdir -p tmp
-  docker build --quiet --tag "$IMAGE" .
+  # Tagged by content, so only a changed image makes pods restart.
+  local id image
+  id=$(docker build --quiet .)
+  image=shop-resilience:${id:7:12}
+  docker tag "$id" "$image"
   if ! kind get clusters | grep -qx "$CLUSTER"; then
     kind create cluster --name "$CLUSTER" --config deploy/kind.yaml --wait 120s
   fi
-  kind load docker-image --name "$CLUSTER" "$IMAGE"
+  kind load docker-image --name "$CLUSTER" "$image"
 
   # No controller replaces the bench pod.
   kubectl -n shop delete pod bench --ignore-not-found >/dev/null 2>&1 || true
   # The image is the only place with the Python environment the generator needs.
-  docker run --rm "$IMAGE" shop-manifests --image "$IMAGE" --experiments | kubectl apply -f - >/dev/null
-  # The tag stays the same between builds, so pods from an earlier build have to be replaced.
-  kubectl -n shop rollout restart deployment >/dev/null
+  docker run --rm "$image" shop-manifests --image "$image" --experiments | kubectl apply -f - >/dev/null
 
   kubectl apply -f deploy/observability.yaml >/dev/null
   config prometheus --from-file=deploy/prometheus.yaml --from-file=deploy/alerts.yaml
