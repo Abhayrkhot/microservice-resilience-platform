@@ -117,8 +117,9 @@ serve half its demand, and the same while one tenant sends five times its usual 
 Reported: goodput,
 success rate by priority and by tenant, and p99 of accepted requests, in both modes.
 
-A run is thrown away, and said to be, if the load generator itself fell behind (p99 send
-delay above 10 ms). Machine load from other work is recorded with every run.
+A run is discarded, and said to be, if the load generator fell behind (p99 send delay above
+10 ms) or other work on the machine used more than 6 cores. All modes of that scenario and
+repeat are then run again, so no mode keeps its lucky runs.
 
 ## Changes to the method
 
@@ -133,3 +134,9 @@ Made after trial runs and an outside review of the code, before the final measur
   is nothing to compare.
 - A streak of 3 bad calls opens a breaker, down from 5. In a trial at low traffic the last caller
   took 4.6 s to notice a slow replica.
+- Fixed a defect that trial runs under overload showed: with a very small concurrency limit,
+  rounding gave normal and critical requests the same share, so priority had no effect.
+- Added the limit on CPU used by other work, after the final series. During it, three jobs that
+  belonged to something else on the machine took 13 to 14 of its 20 CPUs for minutes and made
+  whichever modes ran at the time fail, mostly baselines. Keeping those runs would have
+  exaggerated the gain. The results as first recorded are kept in `results/`.

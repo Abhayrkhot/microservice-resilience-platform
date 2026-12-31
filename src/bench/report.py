@@ -11,10 +11,10 @@ from bench.experiments import (
     BASELINE,
     FAULT_MODES,
     FAULT_SCENARIOS,
-    MAX_SEND_DELAY_S,
     OVERLOAD_MODES,
     RESILIENT,
     SLOW_MS,
+    disturbance,
 )
 from bench.stats import Histogram, reduction
 from resilience.shedding import Priority
@@ -234,16 +234,28 @@ def overload_section(result: Result) -> str:
     )
 
 
-def late_runs(results: Iterable[Result]) -> list[str]:
-    """Runs that break the design's rule on how late the generator may send."""
-    limit = MAX_SEND_DELAY_S * 1000
-    late = []
-    for result in results:
-        for run in result.get("runs", [result]):
-            if run.get("send_delay_p99_ms", 0) > limit:
-                name = [str(run[k]) for k in ("scenario", "mode", "repeat") if k in run]
-                late.append(" / ".join([result["experiment"], *name]))
-    return late
+def replace_disturbed(result: Result, rerun: Result) -> list[str]:
+    """Swap every block that other work disturbed for its rerun. Returns the blocks swapped."""
+
+    def block(run: Result) -> tuple[str, int]:
+        return run["scenario"], run["repeat"]
+
+    cpus = result["machine"]["cpus"]
+    disturbed = {block(r) for r in result["runs"] if disturbance({"host_cpus": cpus} | r)}
+    if missing := disturbed - {block(r) for r in rerun["runs"]}:
+        raise SystemExit(f"disturbed and not run again: {sorted(missing)}")
+    result["runs"] = [r for r in result["runs"] if block(r) not in disturbed]
+    result["runs"] += [r for r in rerun["runs"] if block(r) in disturbed]
+    return [f"{name}, repeat {repeat + 1}" for name, repeat in sorted(disturbed)]
+
+
+def _swapped(blocks: list[str]) -> str:
+    if not blocks:
+        return ""
+    return (
+        "\nOther work on the machine disturbed these blocks, so all their modes were discarded "
+        "and run again: " + "; ".join(blocks) + ".\n"
+    )
 
 
 def main() -> None:
@@ -259,8 +271,11 @@ def main() -> None:
         load(name) for name in ("detection", "detection-quiet", "detection-weak")
     )
     throughput, faults, overload = load("throughput"), load("faults"), load("overload")
-    if late := late_runs([throughput, detection, quiet, weak, faults, overload]):
-        raise SystemExit("the load generator fell behind in: " + ", ".join(late))
+    swapped_faults = replace_disturbed(faults, load("faults-rerun"))
+    swapped_overload = replace_disturbed(overload, load("overload-rerun"))
+    for result in (throughput, detection, quiet, weak):
+        if reason := disturbance({"host_cpus": result["machine"]["cpus"]} | result):
+            raise SystemExit(f"{result['experiment']} was disturbed: {reason}")
     sections = (
         "# Results\n\nGenerated from `results/` by `shop-report`. The method is in "
         "[design.md](design.md).\n",
@@ -268,8 +283,8 @@ def main() -> None:
         detection_section("Fault detection at full load", detection),
         detection_section("Fault detection at a tenth of the load", quiet),
         detection_section("Detection of weak faults at full load", weak),
-        faults_section(faults),
-        overload_section(overload),
+        faults_section(faults) + _swapped(swapped_faults),
+        overload_section(overload) + _swapped(swapped_overload),
     )
     print("\n".join(sections), end="")
 

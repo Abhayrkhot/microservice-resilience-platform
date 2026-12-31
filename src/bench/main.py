@@ -18,6 +18,17 @@ from bench.system import System
 from shop.topology import GATEWAY, SERVICES
 
 
+def _blocks(args: argparse.Namespace) -> list[experiments.Block]:
+    """The blocks named on the command line, or every scenario in every repeat."""
+    if args.blocks:
+        return [(name, int(repeat)) for name, repeat in (b.rsplit("/", 1) for b in args.blocks)]
+    if args.experiment == "faults":
+        names = tuple(scenario.name for scenario in experiments.FAULT_SCENARIOS)
+    else:
+        names = experiments.OVERLOAD_SCENARIOS
+    return [(name, repeat) for repeat in range(args.repeats) for name in names]
+
+
 async def _run(args: argparse.Namespace) -> None:
     load_before = os.getloadavg()
     rng = random.Random(args.seed)
@@ -34,9 +45,9 @@ async def _run(args: argparse.Namespace) -> None:
                         system, load, args.rate, args.repeats, rng, args.services, faults
                     )
                 case "faults":
-                    result = await experiments.faults(system, load, args.rate, args.repeats, rng)
+                    result = await experiments.faults(system, load, args.rate, _blocks(args), rng)
                 case "overload":
-                    result = await experiments.overload(system, load, args.rate, args.repeats, rng)
+                    result = await experiments.overload(system, load, args.rate, _blocks(args), rng)
         finally:
             load.close()
     result["experiment"] = args.experiment
@@ -67,6 +78,9 @@ def main() -> None:
         "--services", nargs="+", choices=targets, default=targets, help="for detection"
     )
     parser.add_argument("--weak", action="store_true", help="for detection: faults hard to see")
+    parser.add_argument(
+        "--blocks", nargs="+", metavar="SCENARIO/REPEAT", help="for faults and overload: only these"
+    )
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--load-processes", type=int, default=3)
     parser.add_argument(

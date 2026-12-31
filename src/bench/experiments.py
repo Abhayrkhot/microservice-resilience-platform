@@ -2,9 +2,10 @@
 
 import asyncio
 import logging
+import os
 import random
 import time
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -26,6 +27,12 @@ FIRST_S = 10.0
 SLOW_MS = 150
 DETECTION_LIMIT_S = 10.0
 MAX_SEND_DELAY_S = 0.010
+MAX_OTHER_CORES = 6.0
+"""CPU that anything but the services may use. The load generator and the kernel need about 3."""
+MAX_ATTEMPTS = 5
+
+Block = tuple[str, int]
+"""A scenario and a repeat. Its modes run back to back, and are kept or discarded together."""
 
 
 RESILIENT = "resilient"
@@ -58,6 +65,8 @@ FAULT_SCENARIOS = (
     Scenario("hung replica", "sessions", {"kind": "hang"}),
     Scenario("optional service down", "recommendations", {"kind": "latency", "delay_s": 1.0}, True),
 )
+
+OVERLOAD_SCENARIOS = ("capacity loss", "capacity loss and noisy tenant")
 
 CLEAR_FAULTS: dict[str, dict[str, Any]] = {
     "300 ms slower": {"kind": "latency", "delay_s": 0.3},
@@ -119,7 +128,19 @@ def usage(before: Counters, after: Counters) -> Result:
         busy = after.host_cpu_s[0] - before.host_cpu_s[0]
         total = after.host_cpu_s[1] - before.host_cpu_s[1]
         result["host_cpu_busy"] = round(busy / total, 3)
+        result["host_cpus"] = os.cpu_count()
     return result
+
+
+def disturbance(run: Result) -> str | None:
+    """Say why a run cannot be trusted, if other work on the machine got in its way."""
+    if run["send_delay_p99_ms"] > MAX_SEND_DELAY_S * 1000:
+        return f"load generator {run['send_delay_p99_ms']} ms late"
+    if "host_cpu_busy" in run:
+        other = run["host_cpu_busy"] * run["host_cpus"] - run["service_cores"]
+        if other > MAX_OTHER_CORES:
+            return f"other work used {other:.1f} cores"
+    return None
 
 
 async def _count_later(system: System, delay_s: float) -> Counters:
@@ -248,34 +269,53 @@ async def _fault_run(
     return samples, started, run
 
 
-def _shuffled(modes: tuple[str, ...], rng: random.Random) -> list[str]:
-    return rng.sample(modes, len(modes))
+async def _undisturbed(
+    block: Block,
+    modes: tuple[str, ...],
+    rng: random.Random,
+    measure: Callable[[str], Awaitable[Result]],
+) -> list[Result]:
+    """Run a block in random order, again from the start whenever other work disturbs it."""
+    for _ in range(MAX_ATTEMPTS):
+        runs: list[Result] = []
+        for mode in rng.sample(modes, len(modes)):
+            run = await measure(mode)
+            shown = ("scenario", "mode", "repeat", "requests", "succeeded", "p99_ms")
+            log.info("run: %s", {key: run[key] for key in shown})
+            if reason := disturbance(run):
+                log.warning("discarding %s: %s", block, reason)
+                await asyncio.sleep(60)
+                break
+            runs.append(run)
+        else:
+            return runs
+    raise RuntimeError(f"{block} was disturbed {MAX_ATTEMPTS} times")
 
 
 async def faults(
-    system: System, load: LoadGenerator, rate: float, repeats: int, rng: random.Random
+    system: System, load: LoadGenerator, rate: float, blocks: Iterable[Block], rng: random.Random
 ) -> Result:
     """Compare latency under faults between the resilient mode and the baselines."""
     traffic = Load(rate, WARMUP_S + FAULT_S + 1)
+    scenarios = {scenario.name: scenario for scenario in FAULT_SCENARIOS}
     runs: list[Result] = []
-    for repeat in range(repeats):
-        for scenario in FAULT_SCENARIOS:
-            for mode in _shuffled(FAULT_MODES, rng):
-                samples, started, run = await _fault_run(
-                    system, load, traffic, mode, scenario, repeat
-                )
-                first = samples.between(started, started + FIRST_S)
-                run["first"] = summarize(samples, first)
-                runs.append(run)
-                shown = ("scenario", "mode", "repeat", "requests", "succeeded", "p99_ms")
-                log.info("run: %s", {key: run[key] for key in shown})
+    for name, repeat in blocks:
+
+        async def measure(mode: str, name: str = name, repeat: int = repeat) -> Result:
+            samples, started, run = await _fault_run(
+                system, load, traffic, mode, scenarios[name], repeat
+            )
+            run["first"] = summarize(samples, samples.between(started, started + FIRST_S))
+            return run
+
+        runs += await _undisturbed((name, repeat), FAULT_MODES, rng, measure)
     return {"offered_per_s": rate, "fault_s": FAULT_S, "first_s": FIRST_S, "runs": runs}
 
 
 async def overload(
-    system: System, load: LoadGenerator, rate: float, repeats: int, rng: random.Random
+    system: System, load: LoadGenerator, rate: float, blocks: Iterable[Block], rng: random.Random
 ) -> Result:
-    """Compare both modes when demand is above capacity.
+    """Compare modes when demand is above capacity.
 
     `rate` is the normal load. The noisy tenant scenario adds to it.
     """
@@ -286,45 +326,35 @@ async def overload(
         even.duration_s,
         tuple((name, 0.5 if i == 0 else 0.1) for i, (name, _) in enumerate(even.tenants)),
     )
-    scenarios = (
-        ("capacity loss", even),
-        ("capacity loss and noisy tenant", noisy),
-    )
+    traffic = dict(zip(OVERLOAD_SCENARIOS, (even, noisy), strict=True))
     # Pricing answers product, cart and checkout pages. Leave it half of what they need.
     demand = rate * sum(PAGES[p].share for p in ("product", "cart", "checkout"))
     pricing = SERVICES["pricing"]
     busy_s = pricing.replicas / (demand / 2)  # Time per request with one worker per replica.
     mean_work_s = pricing.work_ms / 1000 * 1.083  # Mean of the lognormal over its median.
     fault = {"kind": "capacity", "workers": 1, "delay_s": busy_s - mean_work_s}
+    priority_of = [PAGES[name].priority for name in PAGE_NAMES]
 
     runs: list[Result] = []
-    for repeat in range(repeats):
-        for name, traffic in scenarios:
+    for name, repeat in blocks:
+
+        async def measure(mode: str, name: str = name, repeat: int = repeat) -> Result:
             scenario = Scenario(name, "pricing", fault, all_replicas=True)
-            for mode in _shuffled(OVERLOAD_MODES, rng):
-                samples, started, run = await _fault_run(
-                    system, load, traffic, mode, scenario, repeat
+            samples, started, run = await _fault_run(
+                system, load, traffic[name], mode, scenario, repeat
+            )
+            rows = list(samples.between(started, started + FAULT_S))
+            run["by_priority"] = {
+                priority.name.lower(): summarize(
+                    samples, [i for i in rows if priority_of[samples.page[i]] is priority]
                 )
-                rows = list(samples.between(started, started + FAULT_S))
-                by_priority = {
-                    priority.name.lower(): summarize(
-                        samples,
-                        [
-                            i
-                            for i in rows
-                            if PAGES[PAGE_NAMES[samples.page[i]]].priority is priority
-                        ],
-                    )
-                    for priority in Priority
-                }
-                run["by_priority"] = by_priority
-                run["noisy_tenant"] = summarize(
-                    samples, [i for i in rows if samples.tenant[i] == 0]
-                )
-                run["other_tenants"] = summarize(samples, [i for i in rows if samples.tenant[i]])
-                runs.append(run)
-                shown = ("scenario", "mode", "repeat", "requests", "succeeded", "p99_ms_successful")
-                log.info("run: %s", {key: run[key] for key in shown})
+                for priority in Priority
+            }
+            run["noisy_tenant"] = summarize(samples, [i for i in rows if samples.tenant[i] == 0])
+            run["other_tenants"] = summarize(samples, [i for i in rows if samples.tenant[i]])
+            return run
+
+        runs += await _undisturbed((name, repeat), OVERLOAD_MODES, rng, measure)
     return {
         "offered_per_s": rate,
         "fault_s": FAULT_S,

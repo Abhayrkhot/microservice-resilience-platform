@@ -1,7 +1,9 @@
 """Run all services as processes on this machine, without Kubernetes.
 
 There is no kubelet here, so nothing takes a dead replica out of the endpoint list. Use it for
-development, and Kubernetes for comparisons with the baseline.
+development, and Kubernetes for comparisons with the baseline. All processes also share one
+address, so long runs with many timeouts can use up the local ports: every timed-out HTTP/1.1
+request costs a connection.
 """
 
 import argparse

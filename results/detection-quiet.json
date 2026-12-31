@@ -1,0 +1,658 @@
+{
+ "offered_per_s": 140.0,
+ "send_delay_p99_ms": 1.3,
+ "trials": [
+  {
+   "service": "fraud",
+   "fault": "300 ms slower",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 1.992,
+   "last_s": 3.313
+  },
+  {
+   "service": "auth",
+   "fault": "300 ms slower",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 0.956,
+   "last_s": 1.651
+  },
+  {
+   "service": "inventory",
+   "fault": "hang",
+   "callers": 9,
+   "missed": 0,
+   "first_s": 0.891,
+   "last_s": 1.774
+  },
+  {
+   "service": "auth",
+   "fault": "crash",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 0.66,
+   "last_s": 1.32
+  },
+  {
+   "service": "sessions",
+   "fault": "hang",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 0.595,
+   "last_s": 2.517
+  },
+  {
+   "service": "reviews",
+   "fault": "hang",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 0.911,
+   "last_s": 1.253
+  },
+  {
+   "service": "tax",
+   "fault": "crash",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 1.465,
+   "last_s": 2.342
+  },
+  {
+   "service": "shipping",
+   "fault": "crash",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 2.042,
+   "last_s": 3.045
+  },
+  {
+   "service": "profiles",
+   "fault": "all requests fail",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 0.28,
+   "last_s": 0.376
+  },
+  {
+   "service": "catalog",
+   "fault": "all requests fail",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 0.24,
+   "last_s": 0.558
+  },
+  {
+   "service": "orders",
+   "fault": "crash",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 1.662,
+   "last_s": 3.76
+  },
+  {
+   "service": "inventory",
+   "fault": "300 ms slower",
+   "callers": 9,
+   "missed": 0,
+   "first_s": 1.107,
+   "last_s": 2.266
+  },
+  {
+   "service": "reviews",
+   "fault": "crash",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 0.431,
+   "last_s": 1.052
+  },
+  {
+   "service": "fraud",
+   "fault": "hang",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 2.004,
+   "last_s": 2.483
+  },
+  {
+   "service": "search",
+   "fault": "crash",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 0.7,
+   "last_s": 2.547
+  },
+  {
+   "service": "promotions",
+   "fault": "hang",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 0.763,
+   "last_s": 1.517
+  },
+  {
+   "service": "cart",
+   "fault": "300 ms slower",
+   "callers": 9,
+   "missed": 0,
+   "first_s": 1.358,
+   "last_s": 3.329
+  },
+  {
+   "service": "notifications",
+   "fault": "crash",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 2.281,
+   "last_s": 3.184
+  },
+  {
+   "service": "payment",
+   "fault": "300 ms slower",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 2.933,
+   "last_s": 3.68
+  },
+  {
+   "service": "ranking",
+   "fault": "hang",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 0.536,
+   "last_s": 1.374
+  },
+  {
+   "service": "catalog",
+   "fault": "300 ms slower",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 0.364,
+   "last_s": 0.989
+  },
+  {
+   "service": "sessions",
+   "fault": "all requests fail",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 0.372,
+   "last_s": 0.54
+  },
+  {
+   "service": "inventory",
+   "fault": "crash",
+   "callers": 9,
+   "missed": 0,
+   "first_s": 0.42,
+   "last_s": 1.05
+  },
+  {
+   "service": "shipping",
+   "fault": "hang",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 2.193,
+   "last_s": 3.625
+  },
+  {
+   "service": "checkout",
+   "fault": "all requests fail",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 4.448,
+   "last_s": 6.044
+  },
+  {
+   "service": "search",
+   "fault": "hang",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 1.539,
+   "last_s": 2.278
+  },
+  {
+   "service": "recommendations",
+   "fault": "all requests fail",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 0.384,
+   "last_s": 0.699
+  },
+  {
+   "service": "checkout",
+   "fault": "300 ms slower",
+   "callers": 6,
+   "missed": 1,
+   "first_s": 4.103,
+   "last_s": null
+  },
+  {
+   "service": "tax",
+   "fault": "300 ms slower",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 1.904,
+   "last_s": 2.962
+  },
+  {
+   "service": "search",
+   "fault": "300 ms slower",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 1.335,
+   "last_s": 2.481
+  },
+  {
+   "service": "notifications",
+   "fault": "300 ms slower",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 2.397,
+   "last_s": 3.057
+  },
+  {
+   "service": "recommendations",
+   "fault": "hang",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 0.593,
+   "last_s": 1.001
+  },
+  {
+   "service": "shipping",
+   "fault": "300 ms slower",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 2.556,
+   "last_s": 3.176
+  },
+  {
+   "service": "orders",
+   "fault": "hang",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 3.405,
+   "last_s": 4.694
+  },
+  {
+   "service": "promotions",
+   "fault": "300 ms slower",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 0.626,
+   "last_s": 1.782
+  },
+  {
+   "service": "payment",
+   "fault": "all requests fail",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 3.091,
+   "last_s": 3.984
+  },
+  {
+   "service": "promotions",
+   "fault": "all requests fail",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 0.622,
+   "last_s": 1.416
+  },
+  {
+   "service": "shipping",
+   "fault": "all requests fail",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 1.438,
+   "last_s": 1.844
+  },
+  {
+   "service": "profiles",
+   "fault": "300 ms slower",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 0.417,
+   "last_s": 0.599
+  },
+  {
+   "service": "inventory",
+   "fault": "all requests fail",
+   "callers": 9,
+   "missed": 0,
+   "first_s": 0.705,
+   "last_s": 1.128
+  },
+  {
+   "service": "checkout",
+   "fault": "crash",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 2.331,
+   "last_s": 8.482
+  },
+  {
+   "service": "cart",
+   "fault": "all requests fail",
+   "callers": 9,
+   "missed": 0,
+   "first_s": 1.44,
+   "last_s": 5.227
+  },
+  {
+   "service": "payment",
+   "fault": "hang",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 2.535,
+   "last_s": 3.354
+  },
+  {
+   "service": "catalog",
+   "fault": "hang",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 0.571,
+   "last_s": 0.924
+  },
+  {
+   "service": "catalog",
+   "fault": "crash",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 0.318,
+   "last_s": 0.475
+  },
+  {
+   "service": "notifications",
+   "fault": "hang",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 2.358,
+   "last_s": 3.29
+  },
+  {
+   "service": "pricing",
+   "fault": "crash",
+   "callers": 9,
+   "missed": 0,
+   "first_s": 0.684,
+   "last_s": 1.805
+  },
+  {
+   "service": "notifications",
+   "fault": "all requests fail",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 2.372,
+   "last_s": 3.541
+  },
+  {
+   "service": "pricing",
+   "fault": "all requests fail",
+   "callers": 9,
+   "missed": 0,
+   "first_s": 0.546,
+   "last_s": 0.984
+  },
+  {
+   "service": "orders",
+   "fault": "300 ms slower",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 3.707,
+   "last_s": 4.092
+  },
+  {
+   "service": "recommendations",
+   "fault": "300 ms slower",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 0.812,
+   "last_s": 1.079
+  },
+  {
+   "service": "tax",
+   "fault": "hang",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 1.697,
+   "last_s": 2.672
+  },
+  {
+   "service": "reviews",
+   "fault": "all requests fail",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 0.613,
+   "last_s": 1.092
+  },
+  {
+   "service": "ranking",
+   "fault": "crash",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 0.36,
+   "last_s": 0.886
+  },
+  {
+   "service": "auth",
+   "fault": "all requests fail",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 0.623,
+   "last_s": 0.868
+  },
+  {
+   "service": "tax",
+   "fault": "all requests fail",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 1.624,
+   "last_s": 3.021
+  },
+  {
+   "service": "auth",
+   "fault": "hang",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 1.007,
+   "last_s": 1.839
+  },
+  {
+   "service": "fraud",
+   "fault": "all requests fail",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 1.772,
+   "last_s": 2.791
+  },
+  {
+   "service": "search",
+   "fault": "all requests fail",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 0.817,
+   "last_s": 2.345
+  },
+  {
+   "service": "orders",
+   "fault": "all requests fail",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 2.759,
+   "last_s": 4.212
+  },
+  {
+   "service": "reviews",
+   "fault": "300 ms slower",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 0.822,
+   "last_s": 1.229
+  },
+  {
+   "service": "fraud",
+   "fault": "crash",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 2.763,
+   "last_s": 3.958
+  },
+  {
+   "service": "pricing",
+   "fault": "hang",
+   "callers": 9,
+   "missed": 0,
+   "first_s": 0.769,
+   "last_s": 1.779
+  },
+  {
+   "service": "cart",
+   "fault": "crash",
+   "callers": 9,
+   "missed": 0,
+   "first_s": 0.917,
+   "last_s": 5.269
+  },
+  {
+   "service": "checkout",
+   "fault": "hang",
+   "callers": 6,
+   "missed": 2,
+   "first_s": 4.824,
+   "last_s": null
+  },
+  {
+   "service": "payment",
+   "fault": "crash",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 1.006,
+   "last_s": 4.573
+  },
+  {
+   "service": "ranking",
+   "fault": "300 ms slower",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 0.437,
+   "last_s": 0.934
+  },
+  {
+   "service": "sessions",
+   "fault": "300 ms slower",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 0.563,
+   "last_s": 0.798
+  },
+  {
+   "service": "recommendations",
+   "fault": "crash",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 0.209,
+   "last_s": 0.388
+  },
+  {
+   "service": "pricing",
+   "fault": "300 ms slower",
+   "callers": 9,
+   "missed": 0,
+   "first_s": 0.783,
+   "last_s": 1.47
+  },
+  {
+   "service": "promotions",
+   "fault": "crash",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 0.324,
+   "last_s": 0.861
+  },
+  {
+   "service": "ranking",
+   "fault": "all requests fail",
+   "callers": 6,
+   "missed": 0,
+   "first_s": 0.165,
+   "last_s": 1.011
+  },
+  {
+   "service": "cart",
+   "fault": "hang",
+   "callers": 9,
+   "missed": 0,
+   "first_s": 2.035,
+   "last_s": 4.583
+  },
+  {
+   "service": "profiles",
+   "fault": "hang",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 0.545,
+   "last_s": 0.781
+  },
+  {
+   "service": "profiles",
+   "fault": "crash",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 0.261,
+   "last_s": 0.327
+  },
+  {
+   "service": "sessions",
+   "fault": "crash",
+   "callers": 3,
+   "missed": 0,
+   "first_s": 0.264,
+   "last_s": 0.353
+  }
+ ],
+ "service_requests_per_s": 1009.4,
+ "requests_per_s_by_service": {
+  "gateway": 136.8,
+  "auth": 55.0,
+  "sessions": 54.9,
+  "profiles": 89.2,
+  "catalog": 116.6,
+  "search": 27.6,
+  "ranking": 116.6,
+  "recommendations": 89.3,
+  "reviews": 55.1,
+  "pricing": 75.8,
+  "promotions": 48.3,
+  "inventory": 75.9,
+  "cart": 21.0,
+  "checkout": 6.9,
+  "payment": 6.7,
+  "fraud": 6.7,
+  "shipping": 6.9,
+  "tax": 6.9,
+  "orders": 6.6,
+  "notifications": 6.6
+ },
+ "service_cores": 0.73,
+ "host_cpu_busy": 0.156,
+ "experiment": "detection",
+ "seed": 2,
+ "machine": {
+  "started": "2026-12-31T03:58:23+00:00",
+  "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.41",
+  "cpus": 20,
+  "load_average_before": [
+   15.73486328125,
+   18.373046875,
+   15.79248046875
+  ],
+  "load_average_after": [
+   3.294921875,
+   10.1201171875,
+   12.9736328125
+  ],
+  "in_kubernetes": true,
+  "revision": "239ee7a"
+ }
+}
