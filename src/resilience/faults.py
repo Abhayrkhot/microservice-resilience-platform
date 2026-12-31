@@ -27,7 +27,7 @@ class FaultKind(enum.Enum):
     CRASH = "crash"
     """Connections are cut and new ones refused, as if the process were gone."""
     CAPACITY = "capacity"
-    """Only the share `capacity` of the workers is left."""
+    """Only `workers` workers are left, and each takes `delay_s` longer."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,26 +35,30 @@ class Fault:
     kind: FaultKind
     duration_s: float
     rate: float = 1.0
-    """Share of requests affected. Used by latency, error and hang."""
+    """Share of requests affected. Crash and lost workers affect all."""
     delay_s: float = 0.0
-    capacity: float = 1.0
+    workers: int = 0
 
     def __post_init__(self) -> None:
         if not 0 < self.duration_s <= MAX_DURATION_S:
             raise ValueError(f"duration_s must be above 0 and at most {MAX_DURATION_S}")
         if not 0 < self.rate <= 1:
             raise ValueError("rate must be above 0 and at most 1")
-        if not 0 <= self.delay_s < math.inf or (self.delay_s > 0) != (
-            self.kind is FaultKind.LATENCY
-        ):
-            raise ValueError("delay_s must be positive for latency faults, and absent otherwise")
-        if not 0 < self.capacity <= 1 or (self.capacity < 1) != (self.kind is FaultKind.CAPACITY):
-            raise ValueError("capacity must be between 0 and 1 for capacity faults only")
+        if self.kind is FaultKind.LATENCY and not self.delay_s:
+            raise ValueError("a latency fault needs delay_s")
+        slows = self.kind in (FaultKind.LATENCY, FaultKind.CAPACITY)
+        if not 0 <= self.delay_s < math.inf or (self.delay_s and not slows):
+            raise ValueError("delay_s must not be negative, and is for latency and capacity only")
+        if self.workers < 0 or (self.workers > 0) != (self.kind is FaultKind.CAPACITY):
+            raise ValueError(
+                "workers must be at least 1 for a capacity fault, and absent otherwise"
+            )
 
     @classmethod
     def from_json(cls, data: Mapping[str, Any]) -> "Fault":
         """Raises ValueError, TypeError or KeyError when the data does not describe a fault."""
-        values = {name: float(value) for name, value in data.items() if name != "kind"}
+        types = {"duration_s": float, "rate": float, "delay_s": float, "workers": int}
+        values = {name: types[name](value) for name, value in data.items() if name != "kind"}
         return cls(kind=FaultKind(data["kind"]), **values)
 
 
@@ -113,7 +117,7 @@ class FaultInjector:
 
     async def disturb_work(self) -> None:
         """Delay or hang the calling request if the active fault says so."""
-        if fault := self._hits(FaultKind.LATENCY):
+        if fault := self._hits(FaultKind.LATENCY) or self._hits(FaultKind.CAPACITY):
             await asyncio.sleep(fault.delay_s)
         elif self._hits(FaultKind.HANG):
             await self._over.wait()

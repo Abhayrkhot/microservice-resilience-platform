@@ -12,12 +12,8 @@ scrape_configs:
         namespaces:
           names: [shop]
     relabel_configs:
-      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
-        regex: "true"
-        action: keep
-      # One target per pod: the port named in the annotation.
-      - source_labels: [__meta_kubernetes_pod_container_port_number, __meta_kubernetes_pod_annotation_prometheus_io_port]
-        regex: (\d+);\1
+      - source_labels: [__meta_kubernetes_pod_container_port_name]
+        regex: admin
         action: keep
       - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
         target_label: service

@@ -181,7 +181,7 @@ async def test_crash_cuts_and_refuses_connections(dependencies: FakeDependencies
 
 async def test_capacity_loss_sheds_and_recovers(dependencies: FakeDependencies) -> None:
     async with running("ranking", dependencies) as ranking:
-        await fault(ranking, kind="capacity", capacity=0.05, duration_s=30)
+        await fault(ranking, kind="capacity", workers=1, delay_s=0.01, duration_s=30)
         replies = await asyncio.gather(*(ranking.get("/call") for _ in range(100)))
         refused = [headers for status, headers in replies if status == 503]
         assert refused
@@ -200,6 +200,7 @@ async def test_capacity_loss_sheds_and_recovers(dependencies: FakeDependencies) 
         {"kind": "error", "duration_s": 5, "delay_s": 1},
         {"kind": "latency", "duration_s": 5},
         {"kind": "capacity", "duration_s": 5},
+        {"kind": "error", "duration_s": 5, "workers": 1},
         {"kind": "error", "duration_s": 5, "colour": 1},
     ],
 )

@@ -129,13 +129,7 @@ def deployment(service: Service, image: str, *, features: str, fault_injection: 
             "selector": {"matchLabels": labels},
             "strategy": {"rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1}},
             "template": {
-                "metadata": {
-                    "labels": _LABELS | labels,
-                    "annotations": {
-                        "prometheus.io/scrape": "true",
-                        "prometheus.io/port": str(ADMIN_PORT),
-                    },
-                },
+                "metadata": {"labels": _LABELS | labels},
                 "spec": {
                     "serviceAccountName": _SERVICE_ACCOUNT,
                     "securityContext": _pod_security(),

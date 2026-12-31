@@ -254,7 +254,7 @@ class ShopService:
         if fault.kind is FaultKind.CRASH:
             await self._on_crash(fault)
         elif fault.kind is FaultKind.CAPACITY:
-            self._workers.resize(max(1, round(self._spec.workers * fault.capacity)))
+            self._workers.resize(fault.workers)
 
     async def _stop_fault(self, fault: Fault) -> None:
         if fault.kind is FaultKind.CRASH:

@@ -286,10 +286,11 @@ async def overload(system: System, load: LoadGenerator, rate: float, repeats: in
     )
     # Pricing answers product, cart and checkout pages. Leave it half of what they need.
     demand = rate * sum(PAGES[p].share for p in ("product", "cart", "checkout"))
-    spec = SERVICES["pricing"]
-    mean_work_s = spec.work_ms / 1000 * 1.083  # Mean of the lognormal over its median.
-    share = demand / 2 * mean_work_s / (spec.replicas * spec.workers)
-    brownout = Scenario("brownout", "pricing", {"kind": "capacity", "capacity": share}, True)
+    pricing = SERVICES["pricing"]
+    busy_s = pricing.replicas / (demand / 2)  # Time per request with one worker per replica.
+    mean_work_s = pricing.work_ms / 1000 * 1.083  # Mean of the lognormal over its median.
+    fault = {"kind": "capacity", "workers": 1, "delay_s": busy_s - mean_work_s}
+    brownout = Scenario("brownout", "pricing", fault, all_replicas=True)
 
     runs: list[Result] = []
     for repeat in range(repeats):
@@ -327,6 +328,7 @@ async def overload(system: System, load: LoadGenerator, rate: float, repeats: in
     return {
         "offered_per_s": rate,
         "fault_s": FAULT_S,
-        "pricing_capacity_share": round(share, 3),
+        "pricing_demand_per_s": round(demand, 1),
+        "pricing_capacity_per_s": round(demand / 2, 1),
         "runs": runs,
     }
