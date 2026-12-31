@@ -1,0 +1,29 @@
+groups:
+  - name: resilience
+    rules:
+      - alert: DependencyEndpointEjected
+        expr: sum by (dependency) (breakers_open) > 0
+        for: 15s
+        labels: {severity: warning}
+        annotations:
+          summary: "Callers have stopped using at least one replica of {{ $labels.dependency }}"
+      - alert: PageErrors
+        expr: |
+          sum by (route) (rate(requests_total{service="gateway", outcome!="ok"}[1m]))
+            / sum by (route) (rate(requests_total{service="gateway"}[1m])) > 0.01
+        for: 30s
+        labels: {severity: critical}
+        annotations:
+          summary: "More than 1% of {{ $labels.route }} requests fail"
+      - alert: LoadShedding
+        expr: sum by (service) (rate(shed_total[1m])) > 1
+        for: 30s
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.service }} is refusing work it has no capacity for"
+      - alert: ScrapeTargetDown
+        expr: up{job="shop"} == 0
+        for: 30s
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.pod }} does not answer on its admin port"

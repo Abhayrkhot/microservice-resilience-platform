@@ -1,0 +1,41 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: 0.14.0
+      - run: uv sync --locked
+      - run: uv run ruff format --check .
+      - run: uv run ruff check .
+      - run: uv run mypy
+      - run: uv run pytest --cov --cov-report=term-missing:skip-covered --cov-fail-under=80
+      - run: shellcheck scripts/*.sh
+
+  cluster:
+    # The whole system in kind at a low rate: it deploys, finds a fault, and stays available.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: helm/kind-action@v1
+        with:
+          install_only: true
+      - run: scripts/cluster.sh up
+      - run: scripts/smoke.sh
+      - if: failure()
+        run: |
+          export KUBECONFIG=tmp/kubeconfig
+          kubectl get pods -A
+          kubectl -n shop get events --sort-by=.lastTimestamp | tail -40
