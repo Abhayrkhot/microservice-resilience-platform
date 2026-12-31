@@ -25,17 +25,13 @@ class Replica:
 
 def _pair(data: dict[str, list[str]], admin: dict[str, list[str]]) -> dict[str, list[Replica]]:
     """Match data and admin addresses. Both lists sort the same way, by host then port."""
-    replicas = {
+    return {
         name: [
             Replica(name, a, b)
             for a, b in zip(sorted(data[name]), sorted(admin[name]), strict=True)
         ]
         for name in SERVICES
     }
-    for name, found in replicas.items():
-        if len(found) != SERVICES[name].replicas:
-            raise RuntimeError(f"{name} has {len(found)} ready replicas")
-    return replicas
 
 
 async def _list_slices(port_name: str) -> dict[str, list[str]]:
@@ -60,10 +56,17 @@ class System:
         if endpoints:
             data = read_endpoint_file(endpoints, DATA_PORT_NAME)
             admin = read_endpoint_file(endpoints, ADMIN_PORT_NAME)
-        else:
-            data = await _list_slices(DATA_PORT_NAME)
-            admin = await _list_slices(ADMIN_PORT_NAME)
-        return cls(_pair(data, admin), session)
+            return cls(_pair(data, admin), session)
+        # A replica that an earlier experiment crashed may still be waiting for its probe.
+        async with asyncio.timeout(60):
+            while True:
+                data = await _list_slices(DATA_PORT_NAME)
+                admin = await _list_slices(ADMIN_PORT_NAME)
+                if all(
+                    len(data[s.name]) == len(admin[s.name]) == s.replicas for s in SERVICES.values()
+                ):
+                    return cls(_pair(data, admin), session)
+                await asyncio.sleep(2)
 
     @property
     def gateways(self) -> list[str]:

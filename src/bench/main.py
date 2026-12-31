@@ -53,7 +53,7 @@ async def _run(args: argparse.Namespace) -> None:
     result["experiment"] = args.experiment
     result["seed"] = args.seed
     result["machine"] = {
-        "started": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
+        "finished": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
         "platform": platform.platform(),
         "cpus": os.cpu_count(),
         "load_average_before": load_before,

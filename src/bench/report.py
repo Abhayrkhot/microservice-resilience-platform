@@ -46,7 +46,7 @@ def machine(result: Result) -> str:
     where = "in Kubernetes (kind)" if info["in_kubernetes"] else "as local processes"
     before, after = info["load_average_before"][0], info["load_average_after"][0]
     return (
-        f"{info['started']}, revision {info['revision']}, {where}, {info['cpus']} CPUs, "
+        f"Finished {info['finished']}, revision {info['revision']}, {where}, {info['cpus']} CPUs, "
         f"load average {before:.1f} before and {after:.1f} after."
     )
 
