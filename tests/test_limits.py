@@ -88,11 +88,19 @@ def test_low_priority_is_shed_first(clock: FakeClock) -> None:
         assert shedder.try_admit(Priority.SHEDDABLE)
     assert not shedder.try_admit(Priority.SHEDDABLE)
     assert shedder.try_admit(Priority.NORMAL)
-    assert shedder.try_admit(Priority.NORMAL)
     assert not shedder.try_admit(Priority.NORMAL)
+    assert shedder.try_admit(Priority.CRITICAL)
     assert shedder.try_admit(Priority.CRITICAL)
     assert not shedder.try_admit(Priority.CRITICAL)
     shedder.done()
+    assert shedder.try_admit(Priority.CRITICAL)
+
+
+def test_critical_work_has_a_place_at_the_smallest_limit(clock: FakeClock) -> None:
+    policy = ShedPolicy()
+    shedder = LoadShedder(ShedPolicy(initial_limit=policy.min_limit), clock)
+    while shedder.try_admit(Priority.NORMAL):
+        pass
     assert shedder.try_admit(Priority.CRITICAL)
 
 

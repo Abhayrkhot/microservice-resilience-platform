@@ -32,7 +32,9 @@ class LoadShedder:
 
     def try_admit(self, priority: Priority) -> bool:
         """Admit one unit of work. Every admitted unit must be followed by one `done`."""
-        if self.in_progress >= self.limit * self._policy.shares[priority]:
+        # Counting this request in keeps the shares apart at small limits: with a limit of 4,
+        # normal work stops at 3 and leaves the last place to critical work.
+        if self.in_progress + 1 > self.limit * self._policy.shares[priority]:
             return False
         self.in_progress += 1
         self._peak = max(self._peak, self.in_progress)
