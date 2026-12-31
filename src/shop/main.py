@@ -21,7 +21,7 @@ from resilience.faults import Fault
 from resilience.http import HttpTransport
 from resilience.policy import Features
 from resilience.telemetry import EventLog, Metrics, Tracing
-from shop.service import ShopService
+from shop.service import Mode, ShopService
 from shop.topology import SERVICES
 
 log = logging.getLogger(__name__)
@@ -114,6 +114,9 @@ def admin_app(
     async def show_events(request: web.Request) -> web.Response:
         return web.json_response(events.since(float(request.query.get("since", "0"))))
 
+    async def show_endpoints(_request: web.Request) -> web.Response:
+        return web.json_response({n: c.endpoint_states() for n, c in service.clients.items()})
+
     async def start_fault(request: web.Request) -> web.Response:
         try:
             fault = Fault.from_json(await request.json())
@@ -127,18 +130,17 @@ def admin_app(
 
     async def set_mode(request: web.Request) -> web.Response:
         try:
-            data = await request.json()
-            features = Features.parse(data["features"])
-            scale = float(data.get("timeout_scale", 1.0))
+            mode = Mode.from_json(await request.json())
         except (ValueError, TypeError, KeyError) as error:
             return web.json_response({"error": str(error)}, status=400)
-        service.configure(features, scale)
+        service.configure(mode)
         return web.json_response({})
 
     app = web.Application()
     app.router.add_get("/livez", live)
     app.router.add_get("/metrics", show_metrics)
     app.router.add_get("/events", show_events)
+    app.router.add_get("/endpoints", show_endpoints)
     if control:
         app.router.add_post("/fault", start_fault)
         app.router.add_delete("/fault", stop_fault)

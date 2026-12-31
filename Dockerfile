@@ -12,5 +12,7 @@ RUN uv sync --locked --no-dev --no-editable
 FROM python:3.13-slim
 COPY --from=build /app/.venv /app/.venv
 ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1
+ARG REVISION=unknown
+ENV REVISION=$REVISION
 USER 10001
 CMD ["shop-service"]

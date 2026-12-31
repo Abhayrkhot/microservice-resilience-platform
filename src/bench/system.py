@@ -10,9 +10,10 @@ from typing import Any
 import aiohttp
 from prometheus_client.parser import text_string_to_metric_families
 
+from resilience.breaker import State
 from resilience.discovery import SliceStore, SliceWatcher, read_endpoint_file
 from shop.main import ADMIN_PORT_NAME, DATA_PORT_NAME
-from shop.topology import GATEWAY, SERVICES
+from shop.topology import GATEWAY, SERVICES, callers
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,9 +72,30 @@ class System:
     def all_replicas(self) -> list[Replica]:
         return [replica for group in self.replicas.values() for replica in group]
 
-    async def set_mode(self, features: str, timeout_scale: float = 1.0) -> None:
-        body = {"features": features, "timeout_scale": timeout_scale}
-        await asyncio.gather(*(self._post(r, "/mode", body) for r in self.all_replicas()))
+    def callers_of(self, service: str) -> list[Replica]:
+        """Every process that calls this service."""
+        return [replica for name in callers(service) for replica in self.replicas[name]]
+
+    async def set_mode(self, mode: dict[str, Any]) -> None:
+        await asyncio.gather(*(self._post(r, "/mode", mode) for r in self.all_replicas()))
+
+    async def wait_in_use(self, targets: Iterable[Replica]) -> None:
+        """Wait until every caller lists these replicas, with no breaker open for them.
+
+        This reads the callers' present state. Their event logs would mislead: an endpoint that
+        leaves the list takes its open breaker with it, and that is not a transition.
+        """
+        async with asyncio.timeout(90):
+            for target in targets:
+                for caller in self.callers_of(target.service):
+                    while not await self._in_use(caller, target):  # noqa: ASYNC110
+                        await asyncio.sleep(0.2)
+
+    async def _in_use(self, caller: Replica, target: Replica) -> bool:
+        async with self._session.get(f"http://{caller.admin}/endpoints") as response:
+            response.raise_for_status()
+            states = (await response.json())[target.service]
+        return target.address in states and states[target.address] in (None, State.CLOSED.value)
 
     async def start_fault(self, replica: Replica, fault: dict[str, Any]) -> float:
         """Start a fault and return the time it took effect."""

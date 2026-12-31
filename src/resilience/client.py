@@ -33,6 +33,8 @@ class Outcome(enum.Enum):
     NO_ENDPOINT = "no_endpoint"
     DEADLINE = "deadline"
     """The caller's own deadline passed. Says nothing about the endpoint."""
+    CANCELLED = "cancelled"
+    """The caller gave up, usually because another call for the same request failed."""
 
 
 # Evidence that the endpoint is unhealthy. An overloaded endpoint is not: taking it out would
@@ -94,11 +96,12 @@ class DependencyClient:
         self._endpoints: list[_Endpoint] = []
         self._next = 0
         self._attempts = {o: metrics.attempts.labels(name, o.value) for o in Outcome}
-        self.configure(features, timeout_s)
+        self.configure(features, timeout_s, retry_optional=True)
 
-    def configure(self, features: Features, timeout_s: float) -> None:
+    def configure(self, features: Features, timeout_s: float, *, retry_optional: bool) -> None:
         """Apply settings and forget everything learned so far."""
         self._timeout_s = timeout_s
+        self._retry_optional = retry_optional
         self._use_breaker = features.breaker
         self._budget = RetryBudget(self._retry, self._clock) if features.retry_budget else None
         self._endpoints = [self._new_endpoint(e.address) for e in self._endpoints]
@@ -110,12 +113,17 @@ class DependencyClient:
         self._endpoints = [known.get(a) or self._new_endpoint(a) for a in sorted(set(addresses))]
         self._count_open()
 
+    def endpoint_states(self) -> dict[str, str | None]:
+        """Breaker state of every current endpoint, or None where there is no breaker."""
+        return {e.address: e.breaker.state.value if e.breaker else None for e in self._endpoints}
+
     async def call(
         self, path: str, context: RequestContext, *, optional: bool, idempotent: bool
     ) -> Reply:
         """Call the dependency, retrying once elsewhere if that is safe. Raises CallFailed."""
         if self._budget:
             self._budget.on_first_attempt()
+        attempts = self._retry.max_attempts if self._retry_optional or not optional else 1
         tried: str | None = None
         attempt = 1
         while True:
@@ -123,9 +131,7 @@ class DependencyClient:
             reply = await self._attempt(endpoint, permit, path, context, optional=optional)
             if reply.outcome is Outcome.OK:
                 return reply
-            if attempt == self._retry.max_attempts or not self._may_retry(
-                reply.outcome, idempotent=idempotent
-            ):
+            if attempt == attempts or not self._may_retry(reply.outcome, idempotent=idempotent):
                 raise CallFailed(self.name, reply.outcome)
             attempt += 1
             tried = endpoint.address
@@ -171,10 +177,11 @@ class DependencyClient:
     ) -> Reply:
         started = self._clock()
         left = context.deadline - started
-        outcome = Outcome.DEADLINE
+        outcome = Outcome.CANCELLED  # What it stays if this coroutine is cancelled below.
         span = None
         try:
             if left <= 0:
+                outcome = Outcome.DEADLINE
                 return Reply(outcome)
             headers = context.headers(started, optional=optional)
             span = self._tracing.start_call(self.name, context.trace, headers)
@@ -190,7 +197,6 @@ class DependencyClient:
                 reply = Reply(outcome)
             return reply
         finally:
-            # Also reached when the call is cancelled: the outcome is then still DEADLINE.
             self._attempts[outcome].inc()
             end_span(span, outcome.value, ok=outcome is Outcome.OK)
             if endpoint.breaker:

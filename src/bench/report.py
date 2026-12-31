@@ -3,15 +3,28 @@
 import argparse
 import json
 import statistics
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
-from bench.experiments import BASELINE, FAULT_MODES, FAULT_SCENARIOS, MAX_SEND_DELAY_S, RESILIENT
+from bench.experiments import (
+    BASELINE,
+    FAULT_MODES,
+    FAULT_SCENARIOS,
+    MAX_SEND_DELAY_S,
+    OVERLOAD_MODES,
+    RESILIENT,
+    SLOW_MS,
+)
 from bench.stats import Histogram, reduction
 from resilience.shedding import Priority
 
 Result = dict[str, Any]
+
+TARGET_RATE = 10_000
+TARGET_SUCCESS = 0.999
+TARGET_DETECTION_S = 5.0
+TARGET_REDUCTION = 0.4
 
 
 def table(header: Sequence[str], rows: Iterable[Sequence[object]]) -> str:
@@ -22,6 +35,10 @@ def table(header: Sequence[str], rows: Iterable[Sequence[object]]) -> str:
 
 def percent(share: float, digits: int = 0) -> str:
     return f"{share * 100:.{digits}f}%"
+
+
+def verdict(claim: str, *, met: bool) -> str:
+    return f"**{'Met' if met else 'Not met'}:** {claim}"
 
 
 def machine(result: Result) -> str:
@@ -46,89 +63,137 @@ def throughput_section(result: Result) -> str:
     ]
     if "host_cpu_busy" in result:
         rows.insert(6, ("Host CPU busy, everything included", percent(result["host_cpu_busy"])))
-    return f"## Throughput\n\n{machine(result)}\n\n{table(('Measure', 'Value'), rows)}\n"
+    met = (
+        result["service_requests_per_s"] >= TARGET_RATE
+        and result["succeeded"] >= TARGET_SUCCESS * result["requests"]
+    )
+    claim = f"{TARGET_RATE:,} service requests per second with at least 99.9% success."
+    return (
+        f"## Throughput\n\n{verdict(claim, met=met)}\n\n{machine(result)}\n\n"
+        f"{table(('Measure', 'Value'), rows)}\n"
+    )
+
+
+def _median(values: Iterable[float | None]) -> str:
+    known = [value for value in values if value is not None]
+    return f"{statistics.median(known):.2f} s" if known else "none"
 
 
 def _detection_row(name: str, trials: list[Result]) -> tuple[object, ...]:
-    last = sorted(t["last_s"] for t in trials if t["last_s"] is not None)
-    first = [t["first_s"] for t in trials if t["first_s"] is not None]
-    missed = sum(t["missed"] > 0 for t in trials)
-    if not last:
-        return name, len(trials), missed, "", "", ""
+    last = [t["last_s"] for t in trials]
     return (
         name,
         len(trials),
-        missed,
-        f"{statistics.median(first):.2f} s",
-        f"{statistics.median(last):.2f} s",
-        f"{last[-1]:.2f} s",
+        sum(value is not None for value in last),
+        _median(t["first_s"] for t in trials),
+        _median(last),
+        "not detected" if None in last else f"{max(last):.2f} s",
     )
 
 
 def detection_section(title: str, result: Result) -> str:
     trials = result["trials"]
-    kinds = sorted({trial["fault"] for trial in trials})
-    rows = [_detection_row(kind, [t for t in trials if t["fault"] == kind]) for kind in kinds]
+    names = list(dict.fromkeys(trial["fault"] for trial in trials))
+    rows = [
+        _detection_row(name, [t for t in trials if t["fault"] == name]) for name in sorted(names)
+    ]
     rows.append(_detection_row("**all**", trials))
-    header = ("Fault", "Trials", "Missed by a caller", "First caller, median",
-              "Last caller, median", "Last caller, maximum")  # fmt: skip
+    header = ("Fault", "Trials", "Seen by every caller", "First caller, median",
+              "Last caller, median", "Last caller, worst")  # fmt: skip
+    met = all(t["last_s"] is not None and t["last_s"] < TARGET_DETECTION_S for t in trials)
+    claim = f"every fault seen by every caller in under {TARGET_DETECTION_S:.0f} s."
     return (
-        f"## {title}\n\n{machine(result)} {result['service_requests_per_s']:,.0f} service "
-        f"requests per second during the trials.\n\n{table(header, rows)}\n"
+        f"## {title}\n\n{verdict(claim, met=met)}\n\n{machine(result)} "
+        f"{result['service_requests_per_s']:,.0f} service requests per second during the "
+        f"trials.\n\n{table(header, rows)}\n"
     )
 
 
-def _pooled(runs: list[Result], keep: Callable[[Result], bool]) -> Histogram:
-    return Histogram.merged(Histogram.from_json(r["histogram"]) for r in runs if keep(r))
+class FaultRuns:
+    """Pooled latencies of the fault runs, by mode and scenario."""
 
+    def __init__(self, runs: list[Result]) -> None:
+        self._runs = runs
+        self.scenarios = [scenario.name for scenario in FAULT_SCENARIOS]
 
-def _p99(runs: list[Result], mode: str, scenario: str | None = None) -> int:
-    histogram = _pooled(runs, lambda r: r["mode"] == mode and scenario in (None, r["scenario"]))
-    value = histogram.percentile(99)
-    assert value is not None, f"no requests for {mode}, {scenario}"
-    return value
+    def pooled(self, mode: str, scenarios: Iterable[str], *, first: bool = False) -> Histogram:
+        wanted = set(scenarios)
+        return Histogram.merged(
+            Histogram.from_json((run["first"] if first else run)["histogram"])
+            for run in self._runs
+            if run["mode"] == mode and run["scenario"] in wanted
+        )
 
+    def p99(self, mode: str, scenarios: Iterable[str], *, first: bool = False) -> int:
+        value = self.pooled(mode, scenarios, first=first).percentile(99)
+        assert value is not None, f"no runs in mode {mode}"
+        return value
 
-def _share(runs: list[Result], mode: str, field: str) -> str:
-    mine = [r for r in runs if r["mode"] == mode]
-    return percent(sum(r[field] for r in mine) / sum(r["requests"] for r in mine), 3)
+    def share(self, mode: str, field: str) -> float:
+        mine = [run for run in self._runs if run["mode"] == mode]
+        return float(sum(run[field] for run in mine) / sum(run["requests"] for run in mine))
+
+    def mean(self, mode: str, field: str) -> float:
+        return float(statistics.mean(run[field] for run in self._runs if run["mode"] == mode))
 
 
 def faults_section(result: Result) -> str:
-    runs = result["runs"]
-    baselines = [mode.name for mode in FAULT_MODES if mode is not RESILIENT]
-    scenarios: list[tuple[str, str | None]] = [(s.name, s.name) for s in FAULT_SCENARIOS]
-    scenarios.append(("**all pooled**", None))
+    runs = FaultRuns(result["runs"])
+    baselines = [mode for mode in FAULT_MODES if mode != RESILIENT]
+    dominant = "optional service down"
+    groups = [(name, [name], False) for name in runs.scenarios]
+    groups += [
+        ("**all pooled**", runs.scenarios, False),
+        (f"pooled without {dominant}", [s for s in runs.scenarios if s != dominant], False),
+        (f"pooled, first {result['first_s']:.0f} s only", runs.scenarios, True),
+    ]
     rows = []
-    for label, scenario in scenarios:
-        ours = _p99(runs, RESILIENT.name, scenario)
-        theirs = [_p99(runs, name, scenario) for name in baselines]
-        rows.append(
-            (label, ours, *theirs, percent(reduction(theirs[0], ours)),
-             percent(reduction(min(theirs), ours)))
-        )  # fmt: skip
-    header = ("p99, ms", RESILIENT.name, *baselines, "lower than baseline",
-              "lower than best baseline")  # fmt: skip
+    for label, scenarios, first in groups:
+        ours = runs.p99(RESILIENT, scenarios, first=first)
+        theirs = [runs.p99(mode, scenarios, first=first) for mode in baselines]
+        gains = (reduction(theirs[0], ours), reduction(min(theirs), ours))
+        rows.append((label, ours, *theirs, *(percent(gain) for gain in gains)))
+    header = ("p99, ms", *FAULT_MODES, "lower than baseline", "lower than best baseline")
 
-    repeats = sorted({r["repeat"] for r in runs})
-    per_repeat = []
-    for repeat in repeats:
-        mine = [r for r in runs if r["repeat"] == repeat]
-        gain = reduction(_p99(mine, BASELINE.name), _p99(mine, RESILIENT.name))
-        per_repeat.append(percent(gain))
-
-    success = [
-        (mode.name, _share(runs, mode.name, "succeeded"), _share(runs, mode.name, "degraded"))
+    pooled = {mode: runs.pooled(mode, runs.scenarios) for mode in FAULT_MODES}
+    others = [
+        (
+            mode,
+            pooled[mode].percentile(99.9),
+            percent(pooled[mode].share_above(SLOW_MS), 2),
+            percent(runs.share(mode, "succeeded"), 3),
+            percent(runs.share(mode, "degraded"), 2),
+            f"{runs.mean(mode, 'healthy_ejected'):.1f}",
+        )
         for mode in FAULT_MODES
     ]
+    other_header = ("Mode", "p99.9, ms", f"Over {SLOW_MS} ms", "Succeeded",
+                    "Served without an optional part", "Healthy replicas ejected")  # fmt: skip
+
+    per_repeat = []
+    for repeat in sorted({run["repeat"] for run in result["runs"]}):
+        part = FaultRuns([run for run in result["runs"] if run["repeat"] == repeat])
+        best = min(part.p99(mode, part.scenarios) for mode in baselines)
+        per_repeat.append(percent(reduction(best, part.p99(RESILIENT, part.scenarios))))
+
+    ours = runs.p99(RESILIENT, runs.scenarios)
+    best = min(runs.p99(mode, runs.scenarios) for mode in baselines)
+    met = reduction(best, ours) >= TARGET_REDUCTION and runs.share(
+        RESILIENT, "succeeded"
+    ) >= runs.share(BASELINE, "succeeded")
+    claim = (
+        "pooled p99 at least 40% lower than the best baseline, with a success rate no lower "
+        "than the baseline's."
+    )
     return (
         "\n\n".join(
             (
                 "## Latency under faults",
+                verdict(claim, met=met),
                 machine(result),
                 table(header, rows),
-                f"Pooled gain over the baseline in each repeat: {', '.join(per_repeat)}.",
-                table(("Mode", "Requests succeeded", "Served without an optional part"), success),
+                "Pooled gain over the best baseline in each repeat: " + ", ".join(per_repeat) + ".",
+                table(other_header, others),
             )
         )
         + "\n"
@@ -140,7 +205,7 @@ def overload_section(result: Result) -> str:
     seconds = result["fault_s"]
     rows = []
     for scenario in dict.fromkeys(r["scenario"] for r in runs):
-        for mode in (RESILIENT.name, BASELINE.name):
+        for mode in OVERLOAD_MODES:
             mine = [r for r in runs if (r["scenario"], r["mode"]) == (scenario, mode)]
 
             def rate(parts: list[Result]) -> str:
@@ -190,9 +255,11 @@ def main() -> None:
         result: Result = json.loads((folder / f"{name}.json").read_text())
         return result
 
-    detection, quiet = load("detection"), load("detection-quiet")
+    detection, quiet, weak = (
+        load(name) for name in ("detection", "detection-quiet", "detection-weak")
+    )
     throughput, faults, overload = load("throughput"), load("faults"), load("overload")
-    if late := late_runs([throughput, faults, overload]):
+    if late := late_runs([throughput, detection, quiet, weak, faults, overload]):
         raise SystemExit("the load generator fell behind in: " + ", ".join(late))
     sections = (
         "# Results\n\nGenerated from `results/` by `shop-report`. The method is in "
@@ -200,6 +267,7 @@ def main() -> None:
         throughput_section(throughput),
         detection_section("Fault detection at full load", detection),
         detection_section("Fault detection at a tenth of the load", quiet),
+        detection_section("Detection of weak faults at full load", weak),
         faults_section(faults),
         overload_section(overload),
     )

@@ -63,7 +63,7 @@ def test_old_failures_leave_the_window(breaker: CircuitBreaker, clock: FakeClock
 
 
 def test_streak_opens_a_quiet_endpoint(breaker: CircuitBreaker, clock: FakeClock) -> None:
-    for _ in range(4):
+    for _ in range(2):
         call(breaker, failed=True)
         clock.advance(0.6)
     assert state(breaker) is State.CLOSED
@@ -79,7 +79,7 @@ def test_one_stall_hitting_several_calls_is_not_a_streak(breaker: CircuitBreaker
 
 def test_a_good_call_ends_the_streak(breaker: CircuitBreaker, clock: FakeClock) -> None:
     for _ in range(5):
-        for _ in range(4):
+        for _ in range(2):
             call(breaker, failed=True)
             clock.advance(0.6)
         call(breaker)

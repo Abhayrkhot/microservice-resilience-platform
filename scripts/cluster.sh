@@ -12,8 +12,10 @@ kubectl() { command kubectl --context "kind-$CLUSTER" "$@"; }
 up() {
   mkdir -p tmp
   # Tagged by content, so only a changed image makes pods restart.
-  local id image
-  id=$(docker build --quiet .)
+  local revision id image
+  revision=$(git rev-parse --short HEAD)
+  git diff --quiet HEAD -- src uv.lock Dockerfile || revision+=-modified
+  id=$(docker build --quiet --build-arg REVISION="$revision" .)
   image=shop-resilience:${id:7:12}
   docker tag "$id" "$image"
   if ! kind get clusters | grep -qx "$CLUSTER"; then

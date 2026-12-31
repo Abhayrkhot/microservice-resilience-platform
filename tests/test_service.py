@@ -179,6 +179,17 @@ async def test_crash_cuts_and_refuses_connections(dependencies: FakeDependencies
         await transport.close()
 
 
+async def test_faults_replaced_in_a_hurry_do_not_overlap(dependencies: FakeDependencies) -> None:
+    async with running("tax", dependencies) as tax:
+        crashes = (fault(tax, kind="crash", duration_s=0.05 * (i % 2) + 0.01) for i in range(12))
+        await asyncio.gather(*crashes)
+        assert (await fault(tax, kind="crash", duration_s=30))[0] == 200
+        with pytest.raises(aiohttp.ClientConnectorError):
+            await tax.get("/call")
+        await tax.service.injector.stop()
+        assert (await tax.get("/call"))[0] == 200
+
+
 async def test_capacity_loss_sheds_and_recovers(dependencies: FakeDependencies) -> None:
     async with running("ranking", dependencies) as ranking:
         await fault(ranking, kind="capacity", workers=1, delay_s=0.01, duration_s=30)
@@ -216,10 +227,13 @@ async def test_mode_can_change_while_running(dependencies: FakeDependencies) -> 
     async with running("gateway", dependencies) as gateway:
         url = f"http://{gateway.admin}/mode"
         for body, status in (
-            ({"features": "baseline", "timeout_scale": 2}, 200),
+            ({"features": "baseline", "timeout_scale": 2, "max_queue": 8}, 200),
             ({"features": "magic"}, 400),
+            ({"features": "baseline", "colour": 1}, 400),
             ({}, 400),
         ):
             async with gateway.http.post(url, json=body) as response:
                 assert response.status == status
         assert (await gateway.get("/page/home"))[0] == 200
+        async with gateway.http.get(f"http://{gateway.admin}/endpoints") as response:
+            assert (await response.json())["catalog"] == {"catalog": None}

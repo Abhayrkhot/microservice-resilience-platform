@@ -116,6 +116,29 @@ async def test_retries_only_when_safe_and_useful(
     assert network.calls.total() == attempts
 
 
+async def test_optional_calls_need_not_be_retried(build: Build, network: FakeNetwork) -> None:
+    client = build("baseline")
+    client.configure(Features.parse("baseline"), 0.05, retry_optional=False)
+    network.replies = dict.fromkeys("abc", Outcome.ERROR)
+    await call(client, optional=True)
+    assert network.calls.total() == 1
+    await call(client)
+    assert network.calls.total() == 3
+
+
+async def test_cancelled_calls_are_counted_as_such(
+    build: Build, network: FakeNetwork, metrics: Metrics
+) -> None:
+    client = build(endpoints="a")
+    network.hung.add("a")
+    task = asyncio.create_task(call(client))
+    await asyncio.sleep(0.01)
+    task.cancel()
+    await asyncio.wait([task])
+    labels = {"dependency": "dep", "outcome": "cancelled"}
+    assert metrics.registry.get_sample_value("dependency_attempts_total", labels) == 1
+
+
 async def test_retry_budget_limits_retries(build: Build, network: FakeNetwork) -> None:
     client = build("retry_budget")
     network.replies = dict.fromkeys("abc", Outcome.ERROR)

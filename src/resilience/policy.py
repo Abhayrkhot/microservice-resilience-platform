@@ -35,7 +35,7 @@ class BreakerPolicy:
     slow_rate: float = 0.5
     # A streak trips the breaker on endpoints too quiet to fill the window. It must also have
     # lasted streak_s, so that one short stall hitting several calls at once does not count.
-    streak_calls: int = 5
+    streak_calls: int = 3
     streak_s: float = 0.5
     open_s: float = 2.0
     max_open_s: float = 15.0

@@ -13,7 +13,7 @@ from bench.stats import Histogram
 from bench.system import Counters, Replica, System
 from resilience.breaker import State
 from resilience.shedding import Priority
-from shop.topology import PAGES, SERVICES, callers
+from shop.topology import PAGES, SERVICES
 
 log = logging.getLogger(__name__)
 
@@ -21,26 +21,26 @@ Result = dict[str, Any]
 
 WARMUP_S = 5.0
 FAULT_S = 30.0
-SETTLE_S = 8.0
+FIRST_S = 10.0
+"""Start of the fault window that is also reported alone: it is the hardest part."""
+SLOW_MS = 150
 DETECTION_LIMIT_S = 10.0
 MAX_SEND_DELAY_S = 0.010
 
 
-@dataclass(frozen=True, slots=True)
-class Mode:
-    name: str
-    features: str
-    timeout_scale: float = 1.0
-
-
-RESILIENT = Mode("resilient", "resilient")
-BASELINE = Mode("baseline", "baseline")
-FAULT_MODES = (
-    RESILIENT,
-    BASELINE,
-    Mode("baseline, timeouts halved", "baseline", 0.5),
-    Mode("baseline, timeouts doubled", "baseline", 2.0),
-)
+RESILIENT = "resilient"
+BASELINE = "baseline"
+_BASELINE_FEATURES = {"features": "baseline"}
+MODES: dict[str, dict[str, Any]] = {
+    RESILIENT: {"features": "resilient"},
+    BASELINE: _BASELINE_FEATURES,
+    "baseline, timeouts halved": _BASELINE_FEATURES | {"timeout_scale": 0.5},
+    "baseline, timeouts doubled": _BASELINE_FEATURES | {"timeout_scale": 2.0},
+    "baseline, optional calls not retried": _BASELINE_FEATURES | {"retry_optional": False},
+    "baseline, short queue": _BASELINE_FEATURES | {"max_queue": 8},
+}
+FAULT_MODES = tuple(name for name in MODES if name != "baseline, short queue")
+OVERLOAD_MODES = (RESILIENT, BASELINE, "baseline, short queue")
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,12 +59,18 @@ FAULT_SCENARIOS = (
     Scenario("optional service down", "recommendations", {"kind": "latency", "delay_s": 1.0}, True),
 )
 
-DETECTION_FAULTS: tuple[dict[str, Any], ...] = (
-    {"kind": "latency", "delay_s": 0.3},
-    {"kind": "error"},
-    {"kind": "hang"},
-    {"kind": "crash"},
-)
+CLEAR_FAULTS: dict[str, dict[str, Any]] = {
+    "300 ms slower": {"kind": "latency", "delay_s": 0.3},
+    "all requests fail": {"kind": "error"},
+    "hang": {"kind": "hang"},
+    "crash": {"kind": "crash"},
+}
+# Near or below what the breakers are set to react to. Some of these should be missed.
+WEAK_FAULTS: dict[str, dict[str, Any]] = {
+    "100 ms slower": {"kind": "latency", "delay_s": 0.1},
+    "half of requests fail": {"kind": "error", "rate": 0.5},
+    "a fifth of requests fail": {"kind": "error", "rate": 0.2},
+}
 
 
 def charged_latency(samples: Samples, row: int) -> float:
@@ -86,6 +92,7 @@ def summarize(samples: Samples, rows: Iterable[int]) -> Result:
         "degraded": sum(samples.degraded[i] for i in rows),
         "p50_ms": all_requests.percentile(50),
         "p99_ms": all_requests.percentile(99),
+        "p999_ms": all_requests.percentile(99.9),
         "p99_ms_successful": successful.percentile(99),
         "histogram": all_requests.to_json(),
     }
@@ -120,11 +127,9 @@ async def _count_later(system: System, delay_s: float) -> Counters:
     return await system.counters()
 
 
-async def throughput(
-    system: System, load: LoadGenerator, rate: float, duration_s: float, mode: Mode = RESILIENT
-) -> Result:
+async def throughput(system: System, load: LoadGenerator, rate: float, duration_s: float) -> Result:
     """Fault-free run at a fixed rate. Breakers that open here are false alarms."""
-    await system.set_mode(mode.features, mode.timeout_scale)
+    await system.set_mode(MODES[RESILIENT])
     started = time.time()
     running = asyncio.create_task(load.run(Load(rate, WARMUP_S + duration_s)))
     # The load starts half a second late, so both readings fall inside it.
@@ -134,7 +139,6 @@ async def throughput(
     events = await system.events(system.all_replicas(), started)
     rows = samples.between(started + WARMUP_S, started + WARMUP_S + duration_s)
     return {
-        "mode": mode.name,
         "offered_per_s": rate,
         "duration_s": duration_s,
         "false_alarms": [e for e in events if e["state"] == State.OPEN.value],
@@ -144,22 +148,9 @@ async def throughput(
     }
 
 
-async def _wait_all_closed(system: System, target: Replica, watchers: list[Replica]) -> None:
-    """Wait until every breaker for the target has closed again."""
-    give_up = time.monotonic() + 60
-    while time.monotonic() < give_up:
-        last: dict[str, str] = {}
-        for event in await system.events(watchers, 0):
-            if event["endpoint"] == target.address:
-                last[event["caller"]] = event["state"]
-        if all(state == State.CLOSED.value for state in last.values()):
-            return
-        await asyncio.sleep(0.5)
-    raise RuntimeError(f"breakers for {target} did not close after the fault ended")
-
-
-async def _detect(system: System, target: Replica, fault: dict[str, Any]) -> Result:
-    watchers = [r for name in callers(target.service) for r in system.replicas[name]]
+async def _detect(system: System, target: Replica, name: str, fault: dict[str, Any]) -> Result:
+    watchers = system.callers_of(target.service)
+    await system.wait_in_use([target])
     started_at = await system.start_fault(target, fault | {"duration_s": 60})
     opened: dict[str, float] = {}
     while len(opened) < len(watchers) and time.time() < started_at + DETECTION_LIMIT_S:
@@ -168,12 +159,11 @@ async def _detect(system: System, target: Replica, fault: dict[str, Any]) -> Res
             if event["endpoint"] == target.address and event["state"] == State.OPEN.value:
                 opened.setdefault(event["caller"], event["at"] - started_at)
     await system.stop_fault(target)
-    await _wait_all_closed(system, target, watchers)
     times = sorted(opened.values())
     missed = len(watchers) - len(opened)
     return {
         "service": target.service,
-        "fault": fault["kind"],
+        "fault": name,
         "callers": len(watchers),
         "missed": missed,
         "first_s": round(times[0], 3) if times else None,
@@ -188,87 +178,103 @@ async def detection(
     repeats: int,
     rng: random.Random,
     services: Iterable[str],
+    faults: dict[str, dict[str, Any]],
 ) -> Result:
-    """Inject every fault kind into these services, one replica at a time, under steady load."""
-    trials = [
-        (name, fault) for name in services for fault in DETECTION_FAULTS for _ in range(repeats)
-    ]
+    """Inject every fault into these services, one replica at a time, under steady load."""
+    trials = [(service, name) for service in services for name in faults for _ in range(repeats)]
     rng.shuffle(trials)
-    await system.set_mode(RESILIENT.features)
+    await system.set_mode(MODES[RESILIENT])
     stop = asyncio.Event()
+    send_delays: list[float] = []
 
     async def keep_loaded() -> None:
         while not stop.is_set():
-            await load.run(Load(rate, 10))
+            send_delays.append(send_delay_p99(await load.run(Load(rate, 20))))
 
     background = asyncio.create_task(keep_loaded())
     results: list[Result] = []
     before = await _count_later(system, WARMUP_S)
     try:
-        for number, (name, fault) in enumerate(trials, 1):
-            result = await _detect(system, rng.choice(system.replicas[name]), fault)
+        for number, (service, name) in enumerate(trials, 1):
+            target = rng.choice(system.replicas[service])
+            result = await _detect(system, target, name, faults[name])
             results.append(result)
             log.info("trial %d of %d: %s", number, len(trials), result)
+        after = await system.counters()
     finally:
         stop.set()
         await background
     return {
         "offered_per_s": rate,
+        "send_delay_p99_ms": round(max(send_delays) * 1000, 1),
         "trials": results,
-        **usage(before, await system.counters()),
+        **usage(before, after),
     }
 
 
 async def _fault_run(
-    system: System, load: LoadGenerator, traffic: Load, mode: Mode, scenario: Scenario,
-    target: int,
-) -> tuple[Samples, float, Result]:  # fmt: skip
-    """Run one scenario in one mode. Returns the samples and when the fault took effect."""
-    await system.set_mode(mode.features, mode.timeout_scale)
+    system: System, load: LoadGenerator, traffic: Load, mode: str, scenario: Scenario, repeat: int
+) -> tuple[Samples, float, Result]:
+    """Run one scenario in one mode.
+
+    Returns the samples, when the fault took effect, and what is known about the run.
+    """
     replicas = system.replicas[scenario.service]
-    targets = replicas if scenario.all_replicas else [replicas[target % len(replicas)]]
+    targets = replicas if scenario.all_replicas else [replicas[repeat % len(replicas)]]
+    await system.set_mode(MODES[mode])
+    await system.wait_in_use(targets)
     running = asyncio.create_task(load.run(traffic))
     before = await _count_later(system, WARMUP_S)
     fault = scenario.fault | {"duration_s": FAULT_S}
     started = min(await asyncio.gather(*(system.start_fault(t, fault) for t in targets)))
     after = await _count_later(system, FAULT_S)
     samples = await running
-    # Lets probes find a crashed or hung pod healthy again before the next run.
-    await asyncio.sleep(SETTLE_S)
-    return samples, started, usage(before, after)
+    faulty = {target.address for target in targets}
+    opened = {
+        (e["caller"], e["endpoint"])
+        for e in await system.events(system.all_replicas(), started)
+        if e["state"] == State.OPEN.value and e["at"] < started + FAULT_S
+    }
+    run = {
+        "scenario": scenario.name,
+        "mode": mode,
+        "repeat": repeat,
+        "send_delay_p99_ms": round(send_delay_p99(samples) * 1000, 1),
+        # Breakers opened for replicas that had no fault, for instance for their callers.
+        "healthy_ejected": sum(endpoint not in faulty for _, endpoint in opened),
+        **usage(before, after),
+        **summarize(samples, samples.between(started, started + FAULT_S)),
+    }
+    return samples, started, run
 
 
-def _in_turn(modes: tuple[Mode, ...], repeat: int) -> tuple[Mode, ...]:
-    """The modes in an order that puts each of them in each position as repeats go on."""
-    shift = repeat % len(modes)
-    return modes[shift:] + modes[:shift]
+def _shuffled(modes: tuple[str, ...], rng: random.Random) -> list[str]:
+    return rng.sample(modes, len(modes))
 
 
-async def faults(system: System, load: LoadGenerator, rate: float, repeats: int) -> Result:
+async def faults(
+    system: System, load: LoadGenerator, rate: float, repeats: int, rng: random.Random
+) -> Result:
     """Compare latency under faults between the resilient mode and the baselines."""
     traffic = Load(rate, WARMUP_S + FAULT_S + 1)
     runs: list[Result] = []
     for repeat in range(repeats):
         for scenario in FAULT_SCENARIOS:
-            for mode in _in_turn(FAULT_MODES, repeat):
-                samples, started, used = await _fault_run(
-                    system, load, traffic, mode, scenario, target=repeat
+            for mode in _shuffled(FAULT_MODES, rng):
+                samples, started, run = await _fault_run(
+                    system, load, traffic, mode, scenario, repeat
                 )
-                run = {
-                    "scenario": scenario.name,
-                    "mode": mode.name,
-                    "repeat": repeat,
-                    "send_delay_p99_ms": round(send_delay_p99(samples) * 1000, 1),
-                    **used,
-                    **summarize(samples, samples.between(started, started + FAULT_S)),
-                }
+                first = samples.between(started, started + FIRST_S)
+                run["first"] = summarize(samples, first)
                 runs.append(run)
                 shown = ("scenario", "mode", "repeat", "requests", "succeeded", "p99_ms")
                 log.info("run: %s", {key: run[key] for key in shown})
-    return {"offered_per_s": rate, "fault_s": FAULT_S, "runs": runs}
+    return {"offered_per_s": rate, "fault_s": FAULT_S, "first_s": FIRST_S, "runs": runs}
 
 
-async def overload(system: System, load: LoadGenerator, rate: float, repeats: int) -> Result:
+async def overload(
+    system: System, load: LoadGenerator, rate: float, repeats: int, rng: random.Random
+) -> Result:
     """Compare both modes when demand is above capacity.
 
     `rate` is the normal load. The noisy tenant scenario adds to it.
@@ -290,14 +296,14 @@ async def overload(system: System, load: LoadGenerator, rate: float, repeats: in
     busy_s = pricing.replicas / (demand / 2)  # Time per request with one worker per replica.
     mean_work_s = pricing.work_ms / 1000 * 1.083  # Mean of the lognormal over its median.
     fault = {"kind": "capacity", "workers": 1, "delay_s": busy_s - mean_work_s}
-    brownout = Scenario("brownout", "pricing", fault, all_replicas=True)
 
     runs: list[Result] = []
     for repeat in range(repeats):
         for name, traffic in scenarios:
-            for mode in _in_turn((RESILIENT, BASELINE), repeat):
-                samples, started, used = await _fault_run(
-                    system, load, traffic, mode, brownout, target=0
+            scenario = Scenario(name, "pricing", fault, all_replicas=True)
+            for mode in _shuffled(OVERLOAD_MODES, rng):
+                samples, started, run = await _fault_run(
+                    system, load, traffic, mode, scenario, repeat
                 )
                 rows = list(samples.between(started, started + FAULT_S))
                 by_priority = {
@@ -311,17 +317,11 @@ async def overload(system: System, load: LoadGenerator, rate: float, repeats: in
                     )
                     for priority in Priority
                 }
-                run = {
-                    "scenario": name,
-                    "mode": mode.name,
-                    "repeat": repeat,
-                    "send_delay_p99_ms": round(send_delay_p99(samples) * 1000, 1),
-                    **used,
-                    **summarize(samples, rows),
-                    "by_priority": by_priority,
-                    "noisy_tenant": summarize(samples, [i for i in rows if samples.tenant[i] == 0]),
-                    "other_tenants": summarize(samples, [i for i in rows if samples.tenant[i]]),
-                }
+                run["by_priority"] = by_priority
+                run["noisy_tenant"] = summarize(
+                    samples, [i for i in rows if samples.tenant[i] == 0]
+                )
+                run["other_tenants"] = summarize(samples, [i for i in rows if samples.tenant[i]])
                 runs.append(run)
                 shown = ("scenario", "mode", "repeat", "requests", "succeeded", "p99_ms_successful")
                 log.info("run: %s", {key: run[key] for key in shown})

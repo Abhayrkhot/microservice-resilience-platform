@@ -20,6 +20,7 @@ from shop.topology import GATEWAY, SERVICES
 
 async def _run(args: argparse.Namespace) -> None:
     load_before = os.getloadavg()
+    rng = random.Random(args.seed)
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as session:
         system = await System.find(args.endpoints, session)
         load = LoadGenerator(system.gateways, args.load_processes, args.seed)
@@ -28,18 +29,14 @@ async def _run(args: argparse.Namespace) -> None:
                 case "throughput":
                     result = await experiments.throughput(system, load, args.rate, args.duration)
                 case "detection":
+                    faults = experiments.WEAK_FAULTS if args.weak else experiments.CLEAR_FAULTS
                     result = await experiments.detection(
-                        system,
-                        load,
-                        args.rate,
-                        args.repeats,
-                        random.Random(args.seed),
-                        args.services,
+                        system, load, args.rate, args.repeats, rng, args.services, faults
                     )
                 case "faults":
-                    result = await experiments.faults(system, load, args.rate, args.repeats)
+                    result = await experiments.faults(system, load, args.rate, args.repeats, rng)
                 case "overload":
-                    result = await experiments.overload(system, load, args.rate, args.repeats)
+                    result = await experiments.overload(system, load, args.rate, args.repeats, rng)
         finally:
             load.close()
     result["experiment"] = args.experiment
@@ -69,6 +66,7 @@ def main() -> None:
     parser.add_argument(
         "--services", nargs="+", choices=targets, default=targets, help="for detection"
     )
+    parser.add_argument("--weak", action="store_true", help="for detection: faults hard to see")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--load-processes", type=int, default=3)
     parser.add_argument(

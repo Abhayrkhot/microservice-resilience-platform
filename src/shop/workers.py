@@ -14,7 +14,7 @@ class WorkerPool:
 
     def __init__(self, size: int, max_queue: int) -> None:
         self._size = size
-        self._max_queue = max_queue
+        self.max_queue = max_queue
         self._busy = 0
         self._queue: deque[asyncio.Future[None]] = deque()
 
@@ -27,7 +27,7 @@ class WorkerPool:
         if self._busy < self._size and not self._queue:
             self._busy += 1
             return
-        if len(self._queue) >= self._max_queue:
+        if len(self._queue) >= self.max_queue:
             raise QueueFull
         turn = asyncio.get_running_loop().create_future()
         self._queue.append(turn)

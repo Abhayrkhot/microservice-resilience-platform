@@ -2,8 +2,8 @@
 
 A small Python library that keeps a call graph responsive when parts of it fail, a
 20-service synthetic shop that uses it, and a harness that injects faults and measures
-the effect. This file was written before anything was measured. Changes made after the
-first measurement are listed at the end, with the reason.
+the effect. The method was written before anything was measured. What changed later, and why, is
+listed at the end.
 
 ## What is real and what is simulated
 
@@ -35,6 +35,11 @@ of the endpoint that returned it, so neither counts against its breaker. A servi
 itself full may be tried again on another replica. A failure passed up from further down is not
 retried, because the service that returned it already did.
 
+Slowness is different: a caller cannot tell a slow replica from a healthy one waiting for
+something slow. A service whose dependency hangs may therefore be ejected by its own callers for
+a moment, until its breakers open and it answers quickly again. How often that happened is
+reported.
+
 ## Baseline
 
 The baseline is the same system with the same binaries, replicas and topology, with these
@@ -53,9 +58,10 @@ everything a sensible operator would already have:
   endpoint list. Both modes watch EndpointSlices.
 - Round robin between endpoints.
 
-Both modes use the same values. As a check that the timeout choice does not decide the
-result, the baseline is also run with all timeouts halved and doubled, and the comparison is
-reported against the best of the three.
+Both modes use the same values. So that no single choice decides the result, four variants of
+the baseline are measured too, and the target is judged against whichever does best: all
+timeouts halved, all timeouts doubled, no retry for optional calls, and (under overload) a queue
+of 8 instead of 64.
 
 ## How each target is measured
 
@@ -72,8 +78,13 @@ process to the moment a breaker opens for it, on one host clock. Two times are r
 the first caller to open, and the last of all calling processes to open. The target is judged
 on the last one, at the maximum over all trials. Trials cover every service except the
 gateway, with four faults each: latency, errors, hang, crash. Undetected faults count as
-misses, not as missing data. Breakers that open without a fault are counted in fault-free
-runs.
+misses, not as missing data. Breakers that open without a fault are counted in the fault-free
+throughput run.
+
+Detection works by watching calls, so it depends on traffic and on how bad the fault is. Two
+more sets of trials show where it stops working: the same faults at a tenth of the load, and
+weaker faults (100 ms slower, half of requests failing, a fifth of requests failing). Some of
+these are expected to miss the target, and they are reported either way.
 
 **40% lower p99 under faults.** Five scenarios, chosen before any run:
 
@@ -85,22 +96,40 @@ runs.
 | hung replica | one of three `sessions` replicas accepts requests and never answers |
 | optional service down | all three `recommendations` replicas take 1 s longer |
 
-Each fault lasts 30 s. Each scenario runs five times in each mode, alternating which mode
-goes first, on the same running processes, so drift on the machine affects both. The window
-starts when the fault does, so the time before detection is included.
+Each fault lasts 30 s. Each scenario runs five times in each mode, in random order, on the same
+running processes, so drift on the machine affects all modes alike. The window starts when the
+fault does, so the time before detection is included. The length matters: once a fault is
+detected, p99 returns to normal as soon as the requests hit before that are under 1% of the
+window. The first 10 s are therefore reported separately.
 
 - Latency is measured from when a request was due to be sent, not from when it was sent.
 - A request that fails for any reason is charged the 2 s client timeout. Failing fast
   therefore cannot improve p99.
-- The headline is the p99 of all requests from the five scenarios pooled. Every scenario is
-  also reported alone, including those where the gain is under 40%.
+- The headline is the p99 of all requests from the five scenarios pooled. The slowest scenario
+  dominates such a pool, so the pool without it is reported next to it, and so is every scenario
+  alone, including those where the gain is under 40%.
 - The success rate must not be lower than the baseline's. Responses served without an optional
   part are counted and reported.
 
 **Overload** is reported separately, since shedding means refusing work on purpose and the
 charge above would hide everything else. Two scenarios: `pricing` loses capacity until it can
-serve about half its demand, and one tenant raises its traffic fivefold. Reported: goodput,
+serve half its demand, and the same while one tenant sends five times its usual traffic.
+Reported: goodput,
 success rate by priority and by tenant, and p99 of accepted requests, in both modes.
 
 A run is thrown away, and said to be, if the load generator itself fell behind (p99 send
 delay above 10 ms). Machine load from other work is recorded with every run.
+
+## Changes to the method
+
+Made after trial runs and an outside review of the code, before the final measurement:
+
+- Added the baseline variants without retries for optional calls and with a short queue. The
+  first is a sensible choice for a dependency that is down, the second avoids work on requests
+  that will time out anyway. Both make the baseline harder to beat.
+- Added the first 10 s, the pool without the slowest scenario, p99.9, and the share of requests
+  over 150 ms. Added the trials with little traffic and with weak faults.
+- The noisy tenant is combined with the capacity loss. Alone it stays within capacity, so there
+  is nothing to compare.
+- A streak of 3 bad calls opens a breaker, down from 5. In a trial at low traffic the last caller
+  took 4.6 s to notice a slow replica.

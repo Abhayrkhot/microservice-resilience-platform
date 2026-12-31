@@ -11,8 +11,6 @@ name=${RESULT:-$1}
 output=/results/$name.json
 kubectl() { command kubectl --context "kind-$CLUSTER" -n shop "$@"; }
 
-revision=$(git rev-parse --short HEAD)
-git diff --quiet HEAD -- src || revision+=-modified
-kubectl exec bench -- env REVISION="$revision" shop-bench "$@" --output "$output"
+kubectl exec bench -- shop-bench "$@" --output "$output"
 mkdir -p results
 kubectl exec bench -- cat "$output" >"results/$name.json"

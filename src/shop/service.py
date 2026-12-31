@@ -5,6 +5,7 @@ import math
 import random
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
+from typing import Any
 
 from aiohttp import web
 from opentelemetry.context import Context as TraceContext
@@ -39,9 +40,26 @@ CALL_PATH = "/call"
 PAGE_PREFIX = "/page/"
 HEALTH_PATH = "/healthz"
 
-_QUEUE_PER_WORKER = 4
 # Spread of the lognormal work time: the 99th percentile is about 2.5 times the median.
 _WORK_SIGMA = 0.4
+
+
+@dataclass(frozen=True, slots=True)
+class Mode:
+    """What can be changed while a service runs, to compare variants on the same processes."""
+
+    features: Features
+    timeout_scale: float = 1.0
+    max_queue: int = 64
+    """Requests that may wait for a worker, whatever the load shedder says."""
+    retry_optional: bool = True
+
+    @classmethod
+    def from_json(cls, data: Mapping[str, Any]) -> "Mode":
+        """Raises ValueError, TypeError or KeyError when the data does not describe a mode."""
+        types = {"timeout_scale": float, "max_queue": int, "retry_optional": bool}
+        values = {name: types[name](value) for name, value in data.items() if name != "features"}
+        return cls(Features.parse(data["features"]), **values)
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,7 +122,8 @@ class ShopService:
         self._clock = clock
         self._on_crash = on_crash
         self._on_crash_over = on_crash_over
-        self._workers = WorkerPool(self._spec.workers, self._spec.workers * _QUEUE_PER_WORKER)
+        mode = Mode(features)
+        self._workers = WorkerPool(self._spec.workers, mode.max_queue)
         self.clients = {
             dep: DependencyClient(
                 dep, timeout_s(dep), transport, metrics, events, tracing, clock, features
@@ -113,13 +132,17 @@ class ShopService:
         }
         self.injector = FaultInjector(metrics, self._start_fault, self._stop_fault)
         self.ready = False
-        self.configure(features)
+        self.configure(mode)
 
-    def configure(self, features: Features, timeout_scale: float = 1.0) -> None:
-        """Switch features and scale timeouts, forgetting everything learned so far."""
+    def configure(self, mode: Mode) -> None:
+        """Switch to another mode, forgetting everything learned so far."""
+        features = mode.features
         self._shedder = LoadShedder(ShedPolicy(), self._clock) if features.shedding else None
+        self._workers.max_queue = mode.max_queue
         for name, client in self.clients.items():
-            client.configure(features, timeout_s(name) * timeout_scale)
+            client.configure(
+                features, timeout_s(name) * mode.timeout_scale, retry_optional=mode.retry_optional
+            )
         self._routes = {route.path: route for route in self._build_routes(features)}
 
     def _build_routes(self, features: Features) -> list[_Route]:

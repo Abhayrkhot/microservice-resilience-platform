@@ -38,6 +38,10 @@ class Histogram:
                 return value
         raise AssertionError("rank is never above the total")
 
+    def share_above(self, limit_ms: int) -> float:
+        above = sum(count for value, count in self.counts.items() if value > limit_ms)
+        return above / self.total
+
     def to_json(self) -> dict[str, int]:
         return {str(value): self.counts[value] for value in sorted(self.counts)}
 

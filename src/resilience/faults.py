@@ -75,6 +75,8 @@ class FaultInjector:
         self._fault: Fault | None = None
         self._expiry: asyncio.Task[None] | None = None
         self._over = asyncio.Event()
+        # Starting and stopping take time, and must not overlap.
+        self._changing = asyncio.Lock()
 
     @property
     def active(self) -> Fault | None:
@@ -82,28 +84,30 @@ class FaultInjector:
 
     async def start(self, fault: Fault) -> float:
         """Replace any active fault. Returns the wall-clock time the new one took effect."""
-        await self.stop()
-        await self._on_start(fault)
-        self._fault = fault
-        self._over = asyncio.Event()
-        started_at = time.time()
-        self._expiry = asyncio.create_task(self._expire(fault.duration_s))
-        self._metrics.fault_active.labels(fault.kind.value).set(1)
-        log.info("fault started: %s", fault)
-        return started_at
+        async with self._changing:
+            await self._end()
+            await self._on_start(fault)
+            self._fault = fault
+            self._over = asyncio.Event()
+            started_at = time.time()
+            self._expiry = asyncio.create_task(self._expire(fault))
+            self._metrics.fault_active.labels(fault.kind.value).set(1)
+            log.info("fault started: %s", fault)
+            return started_at
 
     async def stop(self) -> None:
-        if self._expiry:
-            self._expiry.cancel()
-            self._expiry = None
-        await self._clear()
+        async with self._changing:
+            if self._expiry:
+                self._expiry.cancel()
+            await self._end()
 
-    async def _expire(self, after_s: float) -> None:
-        await asyncio.sleep(after_s)
-        self._expiry = None
-        await self._clear()
+    async def _expire(self, fault: Fault) -> None:
+        await asyncio.sleep(fault.duration_s)
+        async with self._changing:
+            if self._fault is fault:
+                await self._end()
 
-    async def _clear(self) -> None:
+    async def _end(self) -> None:
         fault, self._fault = self._fault, None
         if fault is None:
             return
